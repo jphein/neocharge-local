@@ -53,17 +53,25 @@ if [ -z "$TOKEN" ]; then
   exit 0
 fi
 
+# The token goes to curl as a config line on stdin, never in curl's argv (a process's argv is world-readable
+# through /proc/<pid>/cmdline and ps); printf is a bash builtin, so no exec gets it as an argument either. That
+# config line is safe only for a JWT (base64url and dots: no quote, backslash or newline), so anything else is
+# refused. Flow 7c094198; test_token_not_in_argv.sh.
+ha_post() {  # ha_post <path>
+  case "$TOKEN" in ''|*[!A-Za-z0-9._-]*) echo "HA token is not JWT-shaped (base64url and dots); refusing" >&2; return 2 ;; esac
+  printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
+    curl -sk -K - -X POST "$HA_URL$1" -H 'Content-Type: application/json'
+}
+
 echo "==> Config check"
-curl -sk -X POST "$HA_URL/api/config/core/check_config" \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json'
+ha_post /api/config/core/check_config
 echo
 
 echo "==> Restart HA?  (recommended: manual MQTT entities subscribe instantly on restart"
 echo "    vs ~10s lag on reload). Press y to restart, anything else to skip."
 read -r ans
 if [ "$ans" = "y" ]; then
-  curl -sk -X POST "$HA_URL/api/services/homeassistant/restart" \
-    -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json'
+  ha_post /api/services/homeassistant/restart
   echo "    restart requested"
 else
   echo "    skipped — reload MQTT/automations manually if you don't restart"
